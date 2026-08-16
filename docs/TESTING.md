@@ -2,18 +2,29 @@
 
 Two layers: **static checks** that run anywhere (CI/dev laptop), and a **manual acceptance plan** on disposable VMs, because the tool's essence — package installs, PKI, PAM, firewalls, systemd — only manifests on a real system.
 
-## 1. Static checks (every commit)
+## 1. Static checks + unit tests (every commit)
 
 ```bash
-# Syntax check every module
-bash -n openvpn-manager.sh lib/*.sh
-
-# Lint (informational; SC1091 for sourced files is expected)
-shellcheck -x openvpn-manager.sh lib/*.sh
-
-# No CRLF line endings (would break on Linux)
-grep -rlI $'\r' openvpn-manager.sh lib/ && echo "CRLF found!" || echo OK
+bash tests/run_all.sh
 ```
+
+Runs, in order: `bash -n` syntax check on every module, a CRLF check,
+`shellcheck` (informational; `SC1091` for sourced files is expected), and
+the full unit-test suite under `tests/unit_*.sh` — every `lib/*.sh` function
+sourced into an isolated `$(mktemp -d)` sandbox (`OVM_*` paths overridden,
+system calls like `find_pam_module`/`cert_exists` stubbed) and exercised
+exactly like real interactive use: validators, config persistence and the
+whitelist guard, `config_sanitize`/`crypto_sanitize` recovery, crypto
+presets and derived TLS values, the per-user auth policy store and
+enforcement logic, the generated `auth-policy.sh` decision matrix, the
+gated PAM stack, and regression guards for three past production incidents
+(the v2.0.0 prompt-map truncation, the v2.0.1 non-matching prompt names,
+and the v2.0.3 non-traversable `/etc/openvpn`). Needs only `bash` — no
+root, no Linux-specific tools, nothing installed or modified on the host.
+Requires no root and touches no real system state — safe to run anywhere,
+including this dev machine. It cannot exercise package installs, PKI
+generation, real PAM authentication, systemd/firewall changes, or actual
+client connections — that's what section 3 is for.
 
 ## 2. Test matrix
 
