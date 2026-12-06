@@ -164,7 +164,7 @@ Also verify the audit log after 1–4: lines like `Switch authentication mode �
 
 | # | Scenario | Pass criteria |
 |---|---|---|
-| 1 | Fresh install, accept recommended defaults | Crypto step shows "ECDSA prime256v1 \| AES-256-GCM:… \| TLS>=1.2 \| tls-crypt \| SHA256"; after install `server.conf` contains `ecdh-curve prime256v1`, `tls-crypt`, `data-ciphers`, `data-ciphers-fallback`; config file contains all `PKI_*`/`DATA_*`/`TLS_MIN`/`CONTROL_WRAP`/`*_DAYS` keys |
+| 1 | Fresh install, accept recommended defaults | Crypto step shows "ECDSA prime256v1 \| AES-256-GCM:… \| TLS>=1.2 \| tls-crypt \| SHA256 \| PQ prefer" (`PQ off` on OpenSSL < 3.5); after install `server.conf` contains `tls-groups`, `tls-crypt`, `data-ciphers`, `data-ciphers-fallback` and **no** `ecdh-curve`; config file contains all `PKI_*`/`DATA_*`/`TLS_MIN`/`CONTROL_WRAP`/`*_DAYS`/`PQ_LEVEL` keys |
 | 2 | Fresh install, RSA-4096 preset | `openssl x509 -in pki/ca.crt -noout -text` shows RSA 4096; server.conf `tls-cipher` uses `ECDHE-RSA`; client connects |
 | 3 | Fresh install, custom ECDSA P-384 + AES-256-GCM only + TLS 1.3 + SHA384 | cert curve = secp384r1; `tls-version-min 1.3`; no `tls-cipher` line (1.3 suites only); modern client connects |
 | 4 | Custom cipher list: enter `AES-256-CBC` or `BF-CBC` | rejected at input with the AEAD whitelist message — never written anywhere |
@@ -176,6 +176,21 @@ Also verify the audit log after 1–4: lines like `Switch authentication mode �
 | 10 | Existing server → try to change key type | explanatory dialog pointing to Reinstall; nothing changed |
 | 11 | Pre-1.2.0 config file (no crypto keys) | starts cleanly; defaults identical to the previously hardcoded values; regenerated profiles stay compatible with existing clients |
 | 12 | Corrupt crypto values (`PKI_ALGO=des`, `DATA_CIPHERS=BF-CBC`, `CA_DAYS=999999`) | start: log shows "Crypto settings sanitized …"; menus show the recovered defaults |
+
+### 3.13 PQ level scenarios
+
+Clients: one with OpenSSL ≥ 3.5 (OpenVPN 2.7 community client) and one without (OpenVPN Connect 3.9). Check what each negotiated with `journalctl -u openvpn-server@server | grep -E 'peer temporary key|key agreement'`.
+
+| # | Scenario | Pass criteria |
+|---|---|---|
+| 1 | Debian 13, fresh install, PQ level screen | `prefer` preselected; screen says it can be changed later under Server configuration → Crypto settings → Runtime; `server.conf` has `tls-groups X25519MLKEM768:X25519:secp384r1:secp256r1`; no `ecdh-curve` warning in the journal at start; 2.7 client: `X25519MLKEM768`, Connect 3.9: `X25519`, both connect |
+| 2 | Debian 12 / Ubuntu 24.04, fresh install | choosing `prefer`/`require` shows "PQ key agreement unavailable on <OS> (OpenSSL 3.0.x). Needs OpenSSL >= 3.5 …"; level stays `off`; `server.conf` has `tls-groups X25519:secp384r1:secp256r1`; OpenVPN starts |
+| 3 | Existing pre-PQ install (config without `PQ_LEVEL`) | first start writes `PQ_LEVEL=prefer` (Debian 13) or `off` (Debian 12) to the config; negotiated key agreement unchanged |
+| 4 | Runtime → PQ level `require`, Connect 3.9 user connected recently | impact screen lists that user with "next connect or renegotiation"; confirmation defaults to No; after Yes: `tls-groups X25519MLKEM768`, `tls-version-min 1.3`; **no** profile-regeneration offer; 2.7 client still connects, Connect 3.9 is refused |
+| 5 | While on `require`: Runtime → Minimum TLS version 1.2 | refused with "PQ level 'require' needs TLS 1.3. Lower the PQ level first."; TLS min unchanged |
+| 6 | Service control → status with both clients connected | each line ends with `key agreement: X25519MLKEM768 (PQ)` or `X25519 (classical)` |
+| 7 | Authentication → Validate, level `prefer`, Connect 3.9 user active | one `[WARN]` naming that user and the journal window; users without connections listed as `[INFO]` unknown |
+| 8 | Level `off` on Debian 13 | main menu shows "NOTE: PQ key agreement available …"; the audit WARNs; the level is not changed automatically |
 
 ### 3.13 Per-user authentication & enforcement scenarios (v2.0.0)
 

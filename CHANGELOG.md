@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- **PQ level (post-quantum key agreement)**: `off`, `prefer` (default) or `require` ([docs/CRYPTO.md](docs/CRYPTO.md#pq-level-post-quantum-key-agreement)). With OpenSSL ≥ 3.5 the server offers the hybrid group `X25519MLKEM768` (ML-KEM + X25519). It is chosen on its own screen at the end of the installer's crypto step, and can be changed later under Server configuration → Crypto settings → Runtime. Enforcement is server-side only, so changing the level never requires new client profiles. On OpenSSL < 3.5 (Debian 12, Ubuntu 24.04), `prefer`/`require` are blocked with a message naming the OS and OpenSSL version. `require` implies TLS ≥ 1.3, and lowering the TLS minimum while on `require` is refused. Switching to `require` first lists the users whose recent connections were classical and would be locked out (default No).
+- **Key agreement visibility** from the OpenVPN journal (2.6 and 2.7 log formats):
+  - Service status shows each connected client's key agreement.
+  - The configuration audit WARNs on `prefer` when users connected with classical key agreement in the last 30 days, or when PQ is available but the level is `off`. In that last case the main menu also shows a note; the level is never raised automatically.
+- New `lib/pq.sh` (journal parsing, per-user status, audit and lockout texts) and `tests/unit_pq.sh`.
+
+### Fixed
+- **`ecdh-curve` was ignored.** OpenVPN built against OpenSSL 3 ignores `ecdh-curve` (warning at every start) and uses OpenSSL's default groups, so the prime256v1 ECDHE key exchange shown on the summary screen and in the docs was never in effect. `server.conf` now uses `tls-groups`, the summary screen shows "Key agreement (PQ level)", and existing installs migrate once to the level matching what they already negotiated (`prefer` with OpenSSL ≥ 3.5, else `off`).
+
 ## 2.0.3 — 2026-07-15
 
 ### Fixed

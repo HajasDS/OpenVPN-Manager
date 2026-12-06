@@ -63,7 +63,7 @@ assertion plus a final `RESULT: ALL GREEN` / `RESULT: FAILED`:
    regression, and three explicit regression guards for real incidents this
    project shipped (see Gotchas).
 
-Verified in this session, this container: **119 assertions, 0 failures,
+Last verified 2026-12-06 (PQ level work): **160 assertions, 0 failures,
 `RESULT: ALL GREEN`**.
 
 Ran standalone (useful while iterating on one module):
@@ -74,6 +74,7 @@ bash tests/unit_checks.sh    # dependency-validation gatekeeper (lib/checks.sh)
 bash tests/unit_crypto.sh    # crypto presets, sanitize, derived TLS values
 bash tests/unit_common.sh    # validators, config persistence/whitelist
 bash tests/unit_hang_regression.sh   # invisible-dialog / EOF-cancel safety
+bash tests/unit_pq.sh        # PQ level: server.conf tls-groups, journal key-agreement parsing, audit/status
 ```
 
 Each prints its own `PASS`/`FAIL` lines and exits non-zero on any failure —
@@ -91,7 +92,8 @@ mkdir -p /tmp/ovmtest
 source lib/common.sh
 source lib/crypto.sh
 crypto_set_defaults
-crypto_short_desc     # -> "ECDSA prime256v1 | AES-256-GCM:... | TLS>=1.2 | tls-crypt | SHA256"
+crypto_short_desc     # -> "ECDSA prime256v1 | AES-256-GCM:... | TLS>=1.2 | tls-crypt | SHA256 | PQ "
+                      #    (PQ level is empty until crypto_sanitize has run; stub `openssl` to fix capability)
 ```
 
 This `OVM_*`-override-then-source pattern (see `tests/unit_*.sh` for the

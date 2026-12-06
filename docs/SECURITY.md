@@ -24,7 +24,7 @@ Since v1.2.0 the crypto parameters below are the *recommended defaults* of a con
 | Data channel | `AES-256-GCM` (+`AES-128-GCM`, `CHACHA20-POLY1305` negotiable) | AEAD only |
 | Control channel | `TLS ≥ 1.2`, `TLS-ECDHE-ECDSA-WITH-AES-256-GCM-SHA384` | PFS, no CBC/static-RSA |
 | Handshake wrap | `tls-crypt` pre-shared key | hides TLS from scanners, drops junk before TLS work, adds a "poor man's" post-quantum layer for the control channel |
-| DH | `dh none` + `ecdh-curve prime256v1` | no legacy finite-field DH |
+| Key agreement | `dh none` + `tls-groups` per PQ level; default `prefer`: `X25519MLKEM768:X25519:secp384r1:secp256r1` | hybrid post-quantum key agreement (ML-KEM) where OpenSSL ≥ 3.5, classical X25519/ECDHE otherwise; no legacy finite-field DH (see [CRYPTO.md](CRYPTO.md#pq-level-post-quantum-key-agreement)) |
 | HMAC | `auth SHA256` | (relevant for control channel with tls-crypt) |
 | Revocation | `crl-verify` — CRL regenerated on each revoke, re-read on every connect | immediate lockout on reconnect |
 | Legacy | no `comp-lzo`/compression (VORACLE), no `cipher BF-CBC`, no static keys | disabled entirely, not merely off-by-default |

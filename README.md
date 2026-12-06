@@ -156,7 +156,7 @@ Manager log: `/var/log/openvpn-manager.log` · OpenVPN journal: `journalctl -u o
 
 Highlights (full write-up in [docs/SECURITY.md](docs/SECURITY.md)):
 
-- Modern-only crypto: ECDSA P-256 PKI, AES-256-GCM/ChaCha20 data ciphers, TLS ≥ 1.2 with ECDHE, `tls-crypt` (handshake hidden from scanners), CRL checked on every connect. No compression, no legacy options.
+- Modern-only crypto: ECDSA P-256 PKI, AES-256-GCM/ChaCha20 data ciphers, TLS ≥ 1.2, post-quantum hybrid key agreement (X25519MLKEM768) with OpenSSL ≥ 3.5 and classical X25519/ECDHE otherwise (PQ level off/prefer/require, see [docs/CRYPTO.md](docs/CRYPTO.md#pq-level-post-quantum-key-agreement)), `tls-crypt` (handshake hidden from scanners), CRL checked on every connect. No compression, no legacy options.
 - Secrets hygiene: no plaintext passwords anywhere; TOTP secrets `0400` root-only; nothing sensitive is ever logged; deleted secrets are `shred`-ed.
 - Strict permissions: keys `0600` in `0700` dirs; config, PAM file and client profiles `0600`.
 - Every change first snapshots the affected files; destructive actions require explicit (default-No) confirmation.

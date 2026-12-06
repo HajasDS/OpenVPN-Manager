@@ -13,6 +13,9 @@
 #   - runtime settings (data ciphers, fallback, TLS min, control-channel
 #     wrap, auth digest): changeable; requires server.conf regen, service
 #     restart, and regenerating ALL client profiles - never done silently.
+#   - PQ level (key agreement, server-side tls-groups only): changeable;
+#     server.conf regen + restart, client profiles stay valid. Reporting of
+#     what connections negotiated lives in lib/pq.sh.
 #   - validity periods: changeable; apply to certificates issued in the
 #     future only.
 #   - key type (ECDSA/RSA, curve, bits): fixed for the life of the PKI;
@@ -66,6 +69,7 @@ crypto_persist() {
     config_set CONTROL_WRAP "$CONTROL_WRAP";   config_set AUTH_DIGEST "$AUTH_DIGEST"
     config_set CA_DAYS "$CA_DAYS";             config_set SERVER_CERT_DAYS "$SERVER_CERT_DAYS"
     config_set CLIENT_CERT_DAYS "$CLIENT_CERT_DAYS"; config_set CRL_DAYS "$CRL_DAYS"
+    config_set PQ_LEVEL "$PQ_LEVEL"
     log_info "Crypto settings saved: $(crypto_short_desc)"
 }
 
@@ -111,8 +115,36 @@ crypto_sanitize() {
     # certificates must never outlive the CA
     (( SERVER_CERT_DAYS <= CA_DAYS )) || { fixed+=" SERVER_CERT_DAYS>CA"; SERVER_CERT_DAYS="$CA_DAYS"; }
     (( CLIENT_CERT_DAYS <= CA_DAYS )) || { fixed+=" CLIENT_CERT_DAYS>CA"; CLIENT_CERT_DAYS="$CA_DAYS"; }
+    _crypto_sanitize_pq_level
     [[ -n "$fixed" ]] && log_warn "Crypto settings sanitized - invalid values reset:${fixed}"
     return 0
+}
+
+_crypto_sanitize_pq_level() { # part of crypto_sanitize; appends to its $fixed
+    local support default
+    support="$(crypto_pq_support)"
+    default="prefer"; [[ "$support" == "no" ]] && default="off"
+    if [[ -z "$PQ_LEVEL" ]]; then
+        # Config predates the PQ level: adopt what the server already does
+        # (OpenSSL >= 3.5 defaults put X25519MLKEM768 first). Persisted on an
+        # installed server so a later OpenSSL upgrade never raises it.
+        PQ_LEVEL="$default"
+        if [[ "$INSTALLED" == "yes" && "$support" != "unknown" ]]; then
+            config_set PQ_LEVEL "$PQ_LEVEL"
+            log_info "PQ level migrated to '${PQ_LEVEL}' (OpenSSL PQ support: ${support})"
+        fi
+    fi
+    case "$PQ_LEVEL" in
+        off|prefer|require) ;;
+        *) fixed+=" PQ_LEVEL"; PQ_LEVEL="$default" ;;
+    esac
+    if [[ "$PQ_LEVEL" != "off" && "$support" == "no" ]]; then
+        fixed+=" PQ_LEVEL(${PQ_LEVEL}->off: $(crypto_openssl_version) has no PQ key agreement)"
+        PQ_LEVEL="off"
+    fi
+    if [[ "$PQ_LEVEL" == "require" && "$TLS_MIN" != "1.3" ]]; then
+        fixed+=" TLS_MIN(PQ level require needs 1.3)"; TLS_MIN="1.3"
+    fi
 }
 
 crypto_validate_runtime() {
@@ -135,12 +167,73 @@ crypto_validate_runtime() {
 }
 
 # -----------------------------------------------------------------------------
-# Derived server.conf values
+# PQ key agreement (see GLOSSARY.md: PQ level)
 # -----------------------------------------------------------------------------
 
-crypto_ecdh_curve() { # ECDHE curve for the TLS key exchange (also with RSA certs)
-    [[ "$PKI_ALGO" == "ec" ]] && printf '%s' "$PKI_CURVE" || printf 'prime256v1'
+crypto_pq_support() { # yes | no | unknown (OpenSSL not installed yet)
+    # OpenSSL >= 3.5 lists the hybrid group; older versions either lack it or
+    # do not know `list -tls-groups` at all. `openvpn --show-groups` cannot
+    # tell: it only lists the classic EC curves.
+    command -v openssl >/dev/null 2>&1 || { printf 'unknown'; return 0; }
+    if openssl list -tls-groups 2>/dev/null | tr ':' '\n' | grep -qx 'X25519MLKEM768'; then
+        printf 'yes'
+    else
+        printf 'no'
+    fi
 }
+
+crypto_openssl_version() { # "OpenSSL 3.0.15" (or "OpenSSL (not installed)")
+    local v
+    v="$(openssl version 2>/dev/null | awk '{print $1" "$2; exit}')"
+    printf '%s' "${v:-OpenSSL (not installed)}"
+}
+
+# Guards: print the reason and return 0 when the change must be blocked.
+crypto_tls_min_block_reason() { # <new TLS minimum>
+    [[ "$PQ_LEVEL" == "require" && "$1" != "1.3" ]] || return 1
+    printf "PQ level 'require' needs TLS 1.3. Lower the PQ level first."
+}
+
+crypto_pq_level_block_reason() { # <new PQ level>
+    [[ "$1" != "off" && "$(crypto_pq_support)" == "no" ]] || return 1
+    printf 'PQ key agreement unavailable on %s (%s). Needs OpenSSL >= 3.5, e.g. Debian 13 / Ubuntu 26.04.' \
+        "${OS_NAME:-this system}" "$(crypto_openssl_version)"
+}
+
+crypto_pq_hint() { # main-menu hint; the level is never raised automatically
+    [[ "$PQ_LEVEL" == "off" && "$(crypto_pq_support)" == "yes" ]] || return 0
+    printf 'PQ key agreement available - PQ level is off (Server configuration -> Crypto settings)'
+}
+
+crypto_pq_level_desc() {
+    case "$PQ_LEVEL" in
+        off)     printf 'off - classical only (X25519 / P-384 / P-256)' ;;
+        prefer)  printf 'prefer - PQ hybrid X25519MLKEM768 first, classical accepted' ;;
+        require) printf 'require - PQ hybrid X25519MLKEM768 only' ;;
+        *)       printf '%s' "${PQ_LEVEL:-not set}" ;;
+    esac
+}
+
+readonly OVM_TLS_GROUPS_CLASSIC="X25519:secp384r1:secp256r1"
+readonly OVM_TLS_GROUP_PQ="X25519MLKEM768"
+
+crypto_tls_groups() { # server.conf tls-groups for PQ_LEVEL (server-side only)
+    # OpenVPN on OpenSSL 3 refuses to start when tls-groups names a group the
+    # library cannot load, so a hybrid group is only ever emitted when the
+    # installed OpenSSL is not known to lack it.
+    if [[ "$(crypto_pq_support)" == "no" ]]; then
+        printf '%s' "$OVM_TLS_GROUPS_CLASSIC"; return 0
+    fi
+    case "$PQ_LEVEL" in
+        prefer)  printf '%s:%s' "$OVM_TLS_GROUP_PQ" "$OVM_TLS_GROUPS_CLASSIC" ;;
+        require) printf '%s' "$OVM_TLS_GROUP_PQ" ;;
+        *)       printf '%s' "$OVM_TLS_GROUPS_CLASSIC" ;;
+    esac
+}
+
+# -----------------------------------------------------------------------------
+# Derived server.conf values
+# -----------------------------------------------------------------------------
 
 crypto_tls_cipher_list() { # TLS<=1.2 control-channel suites, matching the cert type
     if [[ "$PKI_ALGO" == "ec" ]]; then
@@ -163,8 +256,8 @@ crypto_key_type_desc() {
 }
 
 crypto_short_desc() {
-    printf '%s | %s | TLS>=%s | %s | %s' \
-        "$(crypto_key_type_desc)" "$DATA_CIPHERS" "$TLS_MIN" "$CONTROL_WRAP" "$AUTH_DIGEST"
+    printf '%s | %s | TLS>=%s | %s | %s | PQ %s' \
+        "$(crypto_key_type_desc)" "$DATA_CIPHERS" "$TLS_MIN" "$CONTROL_WRAP" "$AUTH_DIGEST" "$PQ_LEVEL"
 }
 
 crypto_summary_text() {
@@ -177,7 +270,8 @@ Minimum TLS version:         ${TLS_MIN}
 Control-channel TLS suites:  $( [[ "$TLS_MIN" == "1.3" ]] && echo "TLS 1.3 defaults (AES-256-GCM / CHACHA20)" || crypto_tls_cipher_list )
 Control-channel protection:  ${CONTROL_WRAP}
 HMAC/auth digest:            ${AUTH_DIGEST}
-Diffie-Hellman:              none (ECDHE key exchange, curve $(crypto_ecdh_curve))
+Key agreement (PQ level):    $(crypto_pq_level_desc)
+  (tls-groups $(crypto_tls_groups); changeable later)
 CA validity:                 ${CA_DAYS} days
 Server certificate validity: ${SERVER_CERT_DAYS} days
 Client certificate validity: ${CLIENT_CERT_DAYS} days
@@ -196,6 +290,8 @@ crypto_warnings_text() { # non-empty only if something deserves a warning
         w+=$'\nNOTE: TLS 1.3 minimum requires reasonably current OpenVPN/OpenSSL on\n      every client device.'
     (( CLIENT_CERT_DAYS > 3650 )) && \
         w+=$'\nWARNING: client certificates valid for more than 10 years are risky.'
+    [[ "$PQ_LEVEL" == "require" ]] && \
+        w+=$'\nNOTE: PQ level require refuses every client without OpenSSL >= 3.5\n      (e.g. OpenVPN Connect 3.9 negotiates classical X25519 only).'
     printf '%s' "$w"
 }
 
@@ -215,7 +311,7 @@ crypto_install_menu() { # rc 0 = settings accepted, 1 = cancel installation step
             "reset"    "Reset to recommended defaults" \
             "back"     "Back (cancel installation)")" || return 1
         case "$choice" in
-            continue) return 0 ;;
+            continue) _crypto_pick_pq_level && return 0 ;;   # separate step; presets never touch it
             view)     ui_show_text "Crypto settings review" "$(crypto_summary_text)" ;;
             preset)   _crypto_preset_menu ;;
             custom)   crypto_customize_menu ;;
@@ -342,7 +438,58 @@ _crypto_pick_tlsmin() {
     t="$(ui_menu "Minimum TLS version" "For the OpenVPN control channel:" \
         "1.2" "TLS 1.2 minimum - recommended, compatible" \
         "1.3" "TLS 1.3 minimum - strictest; requires current clients")" || return 0
+    local reason
+    if reason="$(crypto_tls_min_block_reason "$t")"; then
+        ui_msg "Not possible" "$reason"
+        return 0
+    fi
     TLS_MIN="$t"
+}
+
+_crypto_pick_pq_level() { # sets PQ_LEVEL (require also sets TLS_MIN=1.3); rc 1 = cancelled
+    local support note lvl reason
+    support="$(crypto_pq_support)"
+    case "$support" in
+        yes)     note="Supported here: $(crypto_openssl_version)." ;;
+        no)      note="$(crypto_pq_level_block_reason prefer)" ;;
+        *)       note="OpenSSL is not installed yet: checked after the packages are
+installed (falls back to off if unsupported)." ;;
+    esac
+    _st() { [[ "$PQ_LEVEL" == "$1" ]] && echo on || echo off; }
+    while true; do
+        lvl="$(ui_radiolist "PQ level (post-quantum key agreement)" \
+"Adds ML-KEM to the TLS key agreement (hybrid X25519MLKEM768), so
+recorded VPN traffic stays confidential against future quantum
+computers. Enforced by the server only; profiles are unaffected.
+${note}
+
+Can be changed later: Server configuration -> Crypto settings -> Runtime" \
+            "prefer"  "PQ first, classical accepted (recommended)" "$(_st prefer)" \
+            "require" "PQ only: refuses clients without OpenSSL 3.5+" "$(_st require)" \
+            "off"     "Classical key agreement only" "$(_st off)")" || { unset -f _st; return 1; }
+        [[ -n "$lvl" ]] || continue
+        if reason="$(crypto_pq_level_block_reason "$lvl")"; then
+            ui_msg "Not available" "$reason"
+            continue
+        fi
+        PQ_LEVEL="$lvl"
+        [[ "$lvl" == "require" ]] && TLS_MIN="1.3"   # hybrid groups exist in TLS 1.3 only
+        unset -f _st
+        return 0
+    done
+}
+
+crypto_pq_recheck() {
+    # Install wizard, after package installation: the PQ level may have been
+    # chosen before OpenSSL existed. An unsupported choice falls back to off.
+    local chosen="$PQ_LEVEL"
+    crypto_sanitize
+    [[ "$PQ_LEVEL" == "$chosen" ]] && return 0
+    crypto_persist
+    printf 'NOTICE: %s\n        PQ level changed from %s to %s.\n' \
+        "$(crypto_pq_level_block_reason "$chosen")" "$chosen" "$PQ_LEVEL"
+    log_warn "PQ level ${chosen} unsupported by $(crypto_openssl_version) - set to ${PQ_LEVEL}"
+    return 0
 }
 
 _crypto_pick_wrap() {
@@ -405,7 +552,7 @@ crypto_post_install_menu() {
         choice="$(ui_menu "Crypto settings (installed server)" \
             "$(crypto_short_desc)" \
             "view"     "View full crypto settings" \
-            "runtime"  "Change runtime settings (ciphers, TLS min, wrap, digest)" \
+            "runtime"  "Change runtime settings (ciphers, TLS min, wrap, digest, PQ level)" \
             "validity" "Change validity periods (applies to future certificates)" \
             "keytype"  "Key type: $(crypto_key_type_desc) (fixed - explain)" \
             "back"     "Back")" || return 0
@@ -441,9 +588,9 @@ _crypto_post_runtime_change() {
     local before after
     before="$(crypto_short_desc)"
     local old_ciphers="$DATA_CIPHERS" old_fb="$DATA_FALLBACK" old_tls="$TLS_MIN" \
-          old_wrap="$CONTROL_WRAP" old_digest="$AUTH_DIGEST"
+          old_wrap="$CONTROL_WRAP" old_digest="$AUTH_DIGEST" old_pq="$PQ_LEVEL"
 
-    local choice
+    local choice prev_pq prev_tls profiles_affected impact
     while true; do
         choice="$(ui_menu "Runtime crypto settings" "$(crypto_short_desc)" \
             "ciphers"  "Data-channel ciphers      (now: ${DATA_CIPHERS})" \
@@ -451,6 +598,7 @@ _crypto_post_runtime_change() {
             "tlsmin"   "Minimum TLS version       (now: ${TLS_MIN})" \
             "wrap"     "Control-channel wrap      (now: ${CONTROL_WRAP})" \
             "digest"   "HMAC/auth digest          (now: ${AUTH_DIGEST})" \
+            "pq"       "PQ level (key agreement)  (now: ${PQ_LEVEL})" \
             "apply"    "Apply changes..." \
             "cancel"   "Discard changes")" || choice="cancel"
         case "$choice" in
@@ -459,13 +607,35 @@ _crypto_post_runtime_change() {
             tlsmin)   _crypto_pick_tlsmin ;;
             wrap)     _crypto_pick_wrap ;;
             digest)   _crypto_pick_digest ;;
+            pq)
+                prev_pq="$PQ_LEVEL" prev_tls="$TLS_MIN"
+                _crypto_pick_pq_level || continue
+                if [[ "$PQ_LEVEL" == "require" && "$prev_pq" != "require" ]]; then
+                    local -a vpn_users=()
+                    mapfile -t vpn_users < <(cert_list_valid_clients 2>/dev/null)
+                    impact="$(pq_require_impact_text "${vpn_users[@]}")"
+                    ui_show_text "PQ level require: who is affected" "$impact"
+                    ui_yesno "Switch to PQ level require?" \
+"Clients listed on the previous screen fail at their next connect or
+renegotiation (within about an hour).
+
+Switch to require anyway?" defaultno \
+                        || { PQ_LEVEL="$prev_pq"; TLS_MIN="$prev_tls"; }
+                fi ;;
             apply)
                 after="$(crypto_short_desc)"
                 if [[ "$after" == "$before" ]]; then
                     ui_msg "Crypto" "Nothing changed."
                     return 0
                 fi
-                ui_yesno "Apply crypto changes" \
+                # Key agreement is server-side only: a PQ level change (with the
+                # TLS 1.3 minimum that require implies) leaves profiles valid.
+                profiles_affected="no"
+                [[ "$DATA_CIPHERS $DATA_FALLBACK $CONTROL_WRAP $AUTH_DIGEST" \
+                   != "$old_ciphers $old_fb $old_wrap $old_digest" ]] && profiles_affected="yes"
+                [[ "$TLS_MIN" != "$old_tls" && "$PQ_LEVEL" != "require" ]] && profiles_affected="yes"
+                if [[ "$profiles_affected" == "yes" ]]; then
+                    ui_yesno "Apply crypto changes" \
 "Old: ${before}
 New: ${after}
 
@@ -475,15 +645,26 @@ Applying will:
     old settings will FAIL to connect until replaced
 
 Certificates are NOT touched by these settings. Apply now?" defaultno || continue
+                else
+                    ui_yesno "Apply crypto changes" \
+"Old: ${before}
+New: ${after}
+
+Applying will regenerate server.conf (backup created) and restart
+OpenVPN; connected clients reconnect automatically. Client .ovpn
+profiles stay valid: key agreement is enforced by the server only.
+
+Apply now?" defaultno || continue
+                fi
                 crypto_persist
                 write_server_conf
                 write_client_template
                 svc_restart_checked || true
-                _offer_regen_profiles
+                [[ "$profiles_affected" == "yes" ]] && _offer_regen_profiles
                 return 0 ;;
             cancel)
                 DATA_CIPHERS="$old_ciphers"; DATA_FALLBACK="$old_fb"; TLS_MIN="$old_tls"
-                CONTROL_WRAP="$old_wrap"; AUTH_DIGEST="$old_digest"
+                CONTROL_WRAP="$old_wrap"; AUTH_DIGEST="$old_digest"; PQ_LEVEL="$old_pq"
                 return 0 ;;
         esac
     done

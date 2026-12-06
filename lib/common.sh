@@ -65,6 +65,7 @@ readonly -a OVM_CONFIG_KEYS=(
     PKI_ALGO PKI_CURVE PKI_RSA_BITS
     DATA_CIPHERS DATA_FALLBACK TLS_MIN CONTROL_WRAP AUTH_DIGEST
     CA_DAYS SERVER_CERT_DAYS CLIENT_CERT_DAYS CRL_DAYS
+    PQ_LEVEL
 )
 
 # The five supported per-user authentication modes (a client certificate is
@@ -200,6 +201,9 @@ CA_DAYS="3650"
 SERVER_CERT_DAYS="3650"
 CLIENT_CERT_DAYS="3650"
 CRL_DAYS="3650"
+# PQ level (off | prefer | require). Empty = never chosen: crypto_sanitize
+# migrates it once, to what the installed OpenSSL already negotiates.
+PQ_LEVEL=""
 
 config_sanitize() {
     # Recover safely from a hand-edited, truncated or corrupted config file:

@@ -688,6 +688,14 @@ auth_validate_report() {
         _v FAIL "server.conf does not reference auth-policy.sh - regenerate it (any auth change does)"
     fi
 
+    # key agreement actually negotiated vs. the PQ level (lib/pq.sh)
+    local -a vpn_users=()
+    local lvl msg
+    mapfile -t vpn_users < <(cert_list_valid_clients 2>/dev/null)
+    while read -r lvl msg; do
+        [[ -n "$lvl" ]] && _v "$lvl" "$msg"
+    done < <(pq_audit_lines "${vpn_users[@]}")
+
     if auth_stack_required; then
         if find_auth_pam_plugin >/dev/null 2>&1; then
             _v PASS "OpenVPN PAM plugin available"
@@ -768,7 +776,8 @@ auth_validate_report() {
     fi
     ui_show_text "Authentication configuration check" \
 "${t:-(nothing to check)}
-Legend: PASS = ok, WARN = review recommended, FAIL = users affected/blocked."
+Legend: PASS = ok, WARN = review recommended, FAIL = users affected/blocked,
+INFO = for information only."
     unset -f _v
 }
 

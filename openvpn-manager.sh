@@ -20,7 +20,7 @@ umask 077
 OVM_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 readonly OVM_ROOT
 
-for _mod in common os ui packages certs firewall service crypto policy openvpn users auth totp yubikey checks; do
+for _mod in common os ui packages certs firewall service crypto pq policy openvpn users auth totp yubikey checks; do
     # shellcheck source=/dev/null
     source "${OVM_ROOT}/lib/${_mod}.sh" \
         || { printf 'FATAL: cannot load lib/%s.sh\n' "${_mod}" >&2; exit 1; }
@@ -38,6 +38,9 @@ status_summary() {
     printf 'Service: %s | %s:%s/%s | Users: %s | Auth: %s | FW: %s' \
         "${svc^^}" "${ENDPOINT:-—}" "${PORT}" "${PROTOCOL}" \
         "$users" "$(auth_status_label)" "$fw"
+    local hint
+    hint="$(crypto_pq_hint)"
+    [[ -z "$hint" ]] || printf '\nNOTE: %s' "$hint"
 }
 
 firewall_menu() {

@@ -43,8 +43,16 @@ svc_status_text() {
 svc_connected_clients() {
     if [[ -r "$OVPN_STATUS_LOG" ]]; then
         local out
-        out="$(awk -F',' '/^CLIENT_LIST/ {printf "  %-20s real: %-22s vpn: %-16s since: %s\n", $2, $3, $4, $8}' \
-                "$OVPN_STATUS_LOG")"
+        # Key agreement of each session = the user's latest handshake in the
+        # journal (no duplicate-cn: one session per user; renegotiation logs
+        # a fresh handshake about hourly). See lib/pq.sh.
+        out="$(awk -F',' '
+            NR == FNR { split($0, w, " "); if (w[1] != "") ka[w[1]] = w[2]; next }
+            /^CLIENT_LIST/ {
+                g = "unknown"
+                if ($2 in ka) g = ka[$2] ((ka[$2] ~ /MLKEM/) ? " (PQ)" : " (classical)")
+                printf "  %-20s real: %-22s vpn: %-16s since: %s  key agreement: %s\n", $2, $3, $4, $8, g
+            }' <(_pq_journal | pq_journal_connections; echo) "$OVPN_STATUS_LOG")"
         if [[ -n "$out" ]]; then
             printf '%s\n' "$out"
         else

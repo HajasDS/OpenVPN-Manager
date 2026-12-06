@@ -160,6 +160,7 @@ Reset to the recommended modern defaults and continue?"; then
             return 1
         fi
     fi
+    ui_run "Check PQ key agreement support (PQ level ${PQ_LEVEL})" crypto_pq_recheck
     if ! ui_run "Generate PKI and certificates ($(crypto_key_type_desc))" pki_init; then
         ui_pause; ui_resume_tui
         ui_msg "Installation failed" "PKI generation failed. See ${OVM_LOG_FILE}."
@@ -192,6 +193,7 @@ Reset to the recommended modern defaults and continue?"; then
         printf '  OpenVPN is installed and RUNNING (systemd: %s).\n' "$OVPN_SERVICE"
         printf '  It keeps running in the background after you exit this tool.\n\n'
         printf '  Firewall backend: %s\n' "$FIREWALL_BACKEND"
+        printf '  PQ level:         %s\n' "$(crypto_pq_level_desc)"
         printf '  Server config:    %s\n' "$OVPN_SERVER_CONF"
         printf '  Client profiles:  %s\n' "$OVM_CLIENT_DIR"
         printf '  Manager log:      %s\n' "$OVM_LOG_FILE"
@@ -333,7 +335,9 @@ write_server_conf() {
         echo "cert ${SERVER_NAME}.crt"
         echo "key ${SERVER_NAME}.key"
         echo "dh none"
-        echo "ecdh-curve $(crypto_ecdh_curve)"
+        echo "# key agreement, PQ level ${PQ_LEVEL} (server-side only; ecdh-curve is"
+        echo "# ignored by OpenVPN on OpenSSL 3)"
+        echo "tls-groups $(crypto_tls_groups)"
         if [[ "$CONTROL_WRAP" == "tls-crypt" ]]; then
             echo "tls-crypt tls-crypt.key"
         else
@@ -410,7 +414,7 @@ server_settings_menu() {
             "proto"    "Change protocol (now: ${PROTOCOL})" \
             "dns"      "Change client DNS (now: ${DNS_LABEL})" \
             "endpoint" "Change public endpoint (now: ${ENDPOINT})" \
-            "crypto"   "Crypto settings ($(crypto_key_type_desc), ${CONTROL_WRAP}, TLS>=${TLS_MIN})" \
+            "crypto"   "Crypto settings ($(crypto_key_type_desc), TLS>=${TLS_MIN}, PQ ${PQ_LEVEL})" \
             "view"     "View current server.conf" \
             "back"     "Back to main menu")" || return 0
         case "$choice" in
