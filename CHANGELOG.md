@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.1.0 — 2026-12-06
 
 ### Added
 - **PQ level (post-quantum key agreement)**: `off`, `prefer` (default) or `require` ([docs/CRYPTO.md](docs/CRYPTO.md#pq-level-post-quantum-key-agreement)). With OpenSSL ≥ 3.5 the server offers the hybrid group `X25519MLKEM768` (ML-KEM + X25519). It is chosen on its own screen at the end of the installer's crypto step, and can be changed later under Server configuration → Crypto settings → Runtime. Enforcement is server-side only, so changing the level never requires new client profiles. On OpenSSL < 3.5 (Debian 12, Ubuntu 24.04), `prefer`/`require` are blocked with a message naming the OS and OpenSSL version. `require` implies TLS ≥ 1.3, and lowering the TLS minimum while on `require` is refused. Switching to `require` first lists the users whose recent connections were classical and would be locked out (default No).
