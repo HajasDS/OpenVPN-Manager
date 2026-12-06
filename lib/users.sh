@@ -323,7 +323,7 @@ build_client_profile() { # build_client_profile <name>
     local out="${OVM_CLIENT_DIR}/${name}.ovpn"
 
     [[ -f "$crt" && -f "$key" ]] || { log_error "Missing cert/key for ${name}"; return 1; }
-    [[ -f "$OVM_TEMPLATE_FILE" ]] || write_client_template
+    write_client_template   # always from the current settings, never a stale file
 
     local mode
     mode="$(policy_user_mode "$name" 2>/dev/null || echo cert)"

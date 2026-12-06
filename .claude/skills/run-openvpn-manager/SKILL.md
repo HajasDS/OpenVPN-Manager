@@ -63,7 +63,7 @@ assertion plus a final `RESULT: ALL GREEN` / `RESULT: FAILED`:
    regression, and three explicit regression guards for real incidents this
    project shipped (see Gotchas).
 
-Last verified 2026-12-06 (PQ level work): **160 assertions, 0 failures,
+Last verified 2026-12-06 (block-outside-dns removal): **162 assertions, 0 failures,
 `RESULT: ALL GREEN`**.
 
 Ran standalone (useful while iterating on one module):
@@ -75,6 +75,7 @@ bash tests/unit_crypto.sh    # crypto presets, sanitize, derived TLS values
 bash tests/unit_common.sh    # validators, config persistence/whitelist
 bash tests/unit_hang_regression.sh   # invisible-dialog / EOF-cancel safety
 bash tests/unit_pq.sh        # PQ level: server.conf tls-groups, journal key-agreement parsing, audit/status
+bash tests/unit_profile.sh   # client template / .ovpn generation (no block-outside-dns, no stale template)
 ```
 
 Each prints its own `PASS`/`FAIL` lines and exits non-zero on any failure —

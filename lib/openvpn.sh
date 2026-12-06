@@ -383,8 +383,9 @@ write_client_template() {
         echo "data-ciphers ${DATA_CIPHERS}"
         echo "tls-client"
         echo "tls-version-min ${TLS_MIN}"
-        echo "ignore-unknown-option block-outside-dns"
-        echo "setenv opt block-outside-dns  # Windows DNS-leak protection"
+        # No block-outside-dns: with a split-tunnel profile (route-nopull) the
+        # pushed VPN DNS is refused and it then blocks every other DNS server,
+        # so Windows clients lose all name resolution.
         echo "verb 3"
         [[ "$PROTOCOL" == "udp" ]] && echo "explicit-exit-notify"
     } > "$OVM_TEMPLATE_FILE"

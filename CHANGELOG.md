@@ -10,6 +10,7 @@
 - New `lib/pq.sh` (journal parsing, per-user status, audit and lockout texts) and `tests/unit_pq.sh`.
 
 ### Fixed
+- **Windows clients lost all internet access with split-tunnel profiles.** Generated profiles carried `setenv opt block-outside-dns`. When a profile uses `route-nopull`, the client refuses the pushed VPN DNS, and `block-outside-dns` then blocks every other DNS server. The option is no longer generated. Profiles are now always built from the current settings, so an existing `client-template.txt` with the option is rewritten. Regenerate a user's profile to drop it; profiles already handed out keep it until replaced. Trade-off: on full-tunnel profiles, Windows clients no longer block DNS queries outside the tunnel (DNS-leak protection).
 - **`ecdh-curve` was ignored.** OpenVPN built against OpenSSL 3 ignores `ecdh-curve` (warning at every start) and uses OpenSSL's default groups, so the prime256v1 ECDHE key exchange shown on the summary screen and in the docs was never in effect. `server.conf` now uses `tls-groups`, the summary screen shows "Key agreement (PQ level)", and existing installs migrate once to the level matching what they already negotiated (`prefer` with OpenSSL ≥ 3.5, else `off`).
 
 ## 2.0.3 — 2026-07-15
